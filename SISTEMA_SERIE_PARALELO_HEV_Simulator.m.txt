@@ -1,0 +1,642 @@
+function prius_hybrid
+
+clc;
+close all;
+
+fig = uifigure('Name','SERIE PARALELO HEV Simulator','Position',[0 40 1500 860]);
+
+uilabel(fig,...
+    'Text','SERIE PARALELO HEV SIMULATOR',...
+    'FontSize',22,...
+    'FontWeight','bold',...
+    'Position',[500 810 1050 30]);
+
+x0 = 30; y0 = 760; dy = 52;
+
+uilabel(fig,'Text','Drive Cycle','Position',[x0 y0 150 22]);
+cycleDrop = uidropdown(fig,'Items',{'Urban','Highway','Mixed','Hill Climb','Stop and Go'},...
+    'Value','Mixed','Position',[170 y0 200 30]);
+
+uilabel(fig,'Text','Drive Mode','Position',[x0 y0-dy 150 22]);
+driveModeDrop = uidropdown(fig,'Items',{'ECO','NORMAL','SPORT'},...
+    'Value','NORMAL','Position',[170 y0-dy 200 30]);
+
+uilabel(fig,'Text','Target Speed [km/h]','Position',[x0 y0-2*dy 160 22]);
+targetSpeedSlider = uislider(fig,'Limits',[40 140],'Value',95,...
+    'Position',[170 y0-2*dy+10 240 3]);
+
+uilabel(fig,'Text','Target Distance [km]','Position',[x0 y0-3*dy 160 22]);
+distanceSlider = uislider(fig,'Limits',[1 50],'Value',10,...
+    'Position',[170 y0-3*dy+10 240 3]);
+
+uilabel(fig,'Text','Initial SOC [%]','Position',[x0 y0-4*dy 150 22]);
+socSlider = uislider(fig,'Limits',[40 80],'Value',62,...
+    'Position',[170 y0-4*dy+10 240 3]);
+
+uilabel(fig,'Text','Vehicle Mass [kg]','Position',[x0 y0-5*dy 150 22]);
+massSlider = uislider(fig,'Limits',[1200 2200],'Value',1450,...
+    'Position',[170 y0-5*dy+10 240 3]);
+
+uilabel(fig,'Text','Road Grade [%]','Position',[x0 y0-6*dy 150 22]);
+gradeSlider = uislider(fig,'Limits',[-5 10],'Value',0,...
+    'Position',[170 y0-6*dy+10 240 3]);
+
+uilabel(fig,'Text','Regen Level','Position',[x0 y0-7*dy 150 22]);
+regenDrop = uidropdown(fig,'Items',{'Low','Medium','High'},...
+    'Value','Medium','Position',[170 y0-7*dy 200 30]);
+
+pidCheck = uicheckbox(fig,'Text','Enable PID Cruise Control','Value',true,...
+    'Position',[170 y0-8*dy 240 25]);
+
+socCheck = uicheckbox(fig,'Text','Enable SOC Control','Value',true,...
+    'Position',[170 y0-8*dy-30 240 25]);
+
+filterCheck = uicheckbox(fig,'Text','Enable Professional Filters','Value',true,...
+    'Position',[170 y0-8*dy-60 240 25]);
+
+runButton = uibutton(fig,'Text','RUN SIMULATION','FontSize',16,'FontWeight','bold',...
+    'Position',[120 155 220 50]);
+
+resultLabel = uilabel(fig,'Text','Results will appear here.','FontSize',12,...
+    'Position',[25 10 440 140]);
+
+uilabel(fig,...
+    'Text','Academic project developed by Luandro Silva and Guilherme Felix',...
+    'FontSize',15,...
+    'FontAngle','italic',...
+    'Position',[300 0 500 50]);
+
+ax1 = uiaxes(fig,'Position',[470 660 300 140]);
+title(ax1,'Vehicle Speed'); xlabel(ax1,'Time [s]'); ylabel(ax1,'km/h'); grid(ax1,'on');
+
+ax2 = uiaxes(fig,'Position',[800 660 300 140]);
+title(ax2,'Battery SOC'); xlabel(ax2,'Time [s]'); ylabel(ax2,'%'); grid(ax2,'on');
+
+ax3 = uiaxes(fig,'Position',[1130 660 300 140]);
+title(ax3,'Battery Current'); xlabel(ax3,'Time [s]'); ylabel(ax3,'A'); grid(ax3,'on');
+
+ax4 = uiaxes(fig,'Position',[470 470 300 140]);
+title(ax4,'ICE Power'); xlabel(ax4,'Time [s]'); ylabel(ax4,'kW'); grid(ax4,'on');
+
+ax5 = uiaxes(fig,'Position',[800 470 300 140]);
+title(ax5,'MG1 Power'); xlabel(ax5,'Time [s]'); ylabel(ax5,'kW'); grid(ax5,'on');
+
+ax6 = uiaxes(fig,'Position',[1130 470 300 140]);
+title(ax6,'MG2 Power'); xlabel(ax6,'Time [s]'); ylabel(ax6,'kW'); grid(ax6,'on');
+
+ax7 = uiaxes(fig,'Position',[470 280 300 140]);
+title(ax7,'Battery Power'); xlabel(ax7,'Time [s]'); ylabel(ax7,'kW'); grid(ax7,'on');
+
+ax8 = uiaxes(fig,'Position',[800 280 300 140]);
+title(ax8,'Regenerative vs Hydraulic Braking'); xlabel(ax8,'Time [s]'); ylabel(ax8,'kW'); grid(ax8,'on');
+
+ax9 = uiaxes(fig,'Position',[1130 280 300 140]);
+title(ax9,'Operating Mode'); xlabel(ax9,'Time [s]'); ylabel(ax9,'Mode'); grid(ax9,'on');
+
+ax10 = uiaxes(fig,'Position',[470 60 620 160]);
+title(ax10,'Motor Speeds - ICE / MG1 / MG2'); xlabel(ax10,'Time [s]'); ylabel(ax10,'rpm'); grid(ax10,'on');
+
+ax11 = uiaxes(fig,'Position',[1120 60 300 160]);
+title(ax11,'SOC vs Distance'); xlabel(ax11,'Distance [km]'); ylabel(ax11,'SOC [%]'); grid(ax11,'on');
+
+axesList = [ax1 ax2 ax3 ax4 ax5 ax6 ax7 ax8 ax9 ax10 ax11];
+
+for k = 1:length(axesList)
+    disableDefaultInteractivity(axesList(k));
+    axesList(k).Interactions = [];
+    axesList(k).Toolbar.Visible = 'off';
+end
+
+drawnow;
+
+runButton.ButtonPushedFcn = @(btn,event) runSimulation();
+
+function runSimulation()
+
+runButton.Enable = 'off';
+drawnow;
+
+selectedCycle = cycleDrop.Value;
+driveMode = driveModeDrop.Value;
+targetSpeed = targetSpeedSlider.Value;
+targetDistance = distanceSlider.Value;
+SOC_initial = socSlider.Value;
+m = massSlider.Value;
+road_grade_percent = gradeSlider.Value;
+pidEnabled = pidCheck.Value;
+socControlEnabled = socCheck.Value;
+filterEnabled = filterCheck.Value;
+regenLevel = regenDrop.Value;
+
+dt = 0.1;
+t_end = 5000;
+t = 0:dt:t_end;
+N = length(t);
+
+g = 9.81;
+Cd = 0.24;
+A = 2.2;
+rho = 1.225;
+Crr = 0.010;
+wheel_radius = 0.287;
+final_drive = 4.113;
+
+ICE_max_power = 55;
+ICE_idle_rpm = 1000;
+ICE_max_rpm = 5200;
+
+MG1_max_power = 25;
+MG1_max_rpm = 10000;
+
+MG2_max_power = 60;
+MG2_regen_limit = -35;
+MG2_max_rpm = 13500;
+MG2_eff = 0.95;
+
+battery_capacity_kWh = 1.31;
+V_oc = 201.6;
+R_internal = 0.045;
+
+SOC_min = 40;
+SOC_max = 80;
+SOC_target = 60;
+
+battery_current_limit = 220;
+eff_discharge = 0.95;
+eff_charge = 0.84;
+
+BSFC = 245;
+fuel_density = 0.745;
+fuel_energy_kWh_per_L = 8.9;
+
+switch driveMode
+    case 'ECO'
+        F_drive_max = 3500;
+        ICE_start_speed = 62;
+        Kp = 0.020; Ki = 0.0008; Kd = 0.010;
+    case 'NORMAL'
+        F_drive_max = 4700;
+        ICE_start_speed = 58;
+        Kp = 0.030; Ki = 0.0014; Kd = 0.014;
+    case 'SPORT'
+        F_drive_max = 6200;
+        ICE_start_speed = 42;
+        Kp = 0.045; Ki = 0.0020; Kd = 0.020;
+end
+
+F_brake_max = 7500;
+
+switch regenLevel
+    case 'Low'
+        regen_ratio = 0.45;
+    case 'Medium'
+        regen_ratio = 0.65;
+    case 'High'
+        regen_ratio = 0.85;
+end
+
+v = zeros(1,N);
+v_target = zeros(1,N);
+distance_vec = zeros(1,N);
+
+ICE_power = zeros(1,N);
+MG1_power = zeros(1,N);
+MG2_power = zeros(1,N);
+battery_power = zeros(1,N);
+
+ICE_rpm = zeros(1,N);
+MG1_rpm = zeros(1,N);
+MG2_rpm_vec = zeros(1,N);
+
+battery_current = zeros(1,N);
+SOC = zeros(1,N);
+SOC(1) = SOC_initial;
+
+fuel_consumed_L = zeros(1,N);
+mode_num = zeros(1,N);
+
+regen_power = zeros(1,N);
+hydraulic_brake_power = zeros(1,N);
+speed_error = zeros(1,N);
+
+for i = 1:N
+    ti = t(i);
+
+    switch selectedCycle
+        case 'Urban'
+            phase = mod(ti,220);
+            if phase < 25
+                v_target(i) = 40;
+            elseif phase < 45
+                v_target(i) = 0;
+            elseif phase < 90
+                v_target(i) = 55;
+            elseif phase < 120
+                v_target(i) = 25;
+            elseif phase < 180
+                v_target(i) = 60;
+            elseif phase < 205
+                v_target(i) = 0;
+            else
+                v_target(i) = 40;
+            end
+
+        case 'Highway'
+            phase = mod(ti,260);
+            if phase < 35
+                v_target(i) = targetSpeed * (phase/35);
+            elseif phase < 220
+                v_target(i) = targetSpeed;
+            elseif phase < 250
+                v_target(i) = 70;
+            else
+                v_target(i) = targetSpeed;
+            end
+
+        case 'Mixed'
+            phase = mod(ti,260);
+            if phase < 40
+                v_target(i) = 50;
+            elseif phase < 65
+                v_target(i) = 0;
+            elseif phase < 120
+                v_target(i) = targetSpeed;
+            elseif phase < 180
+                v_target(i) = 80;
+            elseif phase < 220
+                v_target(i) = 30;
+            else
+                v_target(i) = 50;
+            end
+
+        case 'Hill Climb'
+            phase = mod(ti,260);
+            if phase < 40
+                v_target(i) = 60;
+            elseif phase < 220
+                v_target(i) = targetSpeed;
+            else
+                v_target(i) = 50;
+            end
+
+        case 'Stop and Go'
+            if mod(floor(ti/25),2)==0
+                v_target(i)=45;
+            else
+                v_target(i)=0;
+            end
+    end
+end
+
+integral_error = 0;
+previous_error = 0;
+force_charge_state = false;
+final_index = N;
+
+for i = 2:N
+
+    v_prev_ms = v(i-1)/3.6;
+
+    if pidEnabled
+        speed_error(i) = v_target(i) - v(i-1);
+        integral_error = integral_error + speed_error(i)*dt;
+        integral_error = max(min(integral_error,250),-250);
+        derivative_error = (speed_error(i)-previous_error)/dt;
+        pid_output = Kp*speed_error(i) + Ki*integral_error + Kd*derivative_error;
+
+        if pid_output >= 0
+            throttle_cmd = min(max(pid_output,0),1);
+            brake_cmd = 0;
+        else
+            throttle_cmd = 0;
+            brake_cmd = min(max(-pid_output,0),0.70);
+        end
+
+        previous_error = speed_error(i);
+    else
+        if v(i-1) < v_target(i)
+            throttle_cmd = 0.45;
+            brake_cmd = 0;
+        else
+            throttle_cmd = 0;
+            brake_cmd = 0.35;
+        end
+    end
+
+    F_drive_cmd = throttle_cmd * F_drive_max;
+    F_brake_cmd = brake_cmd * F_brake_max;
+
+    F_roll = Crr*m*g;
+    F_aero = 0.5*rho*Cd*A*v_prev_ms^2;
+
+    if strcmp(selectedCycle,'Hill Climb')
+        if distance_vec(i-1) > 1 && distance_vec(i-1) < targetDistance*0.8
+            grade_dynamic = road_grade_percent/100 + 0.04;
+        else
+            grade_dynamic = road_grade_percent/100;
+        end
+    else
+        grade_dynamic = road_grade_percent/100;
+    end
+
+    F_grade = m*g*grade_dynamic;
+
+    F_net = F_drive_cmd - F_brake_cmd - F_roll - F_aero - F_grade;
+    accel = F_net/m;
+
+    v_ms = max(0,v_prev_ms + accel*dt);
+    v_raw = v_ms*3.6;
+
+    if filterEnabled
+        v(i) = 0.90*v(i-1) + 0.10*v_raw;
+    else
+        v(i) = v_raw;
+    end
+
+    v_ms = v(i)/3.6;
+
+    distance_vec(i) = distance_vec(i-1) + (v_ms*dt)/1000;
+
+    P_wheel = (F_drive_cmd - F_brake_cmd)*v_ms/1000;
+
+    wheel_rpm = (v_ms/(2*pi*wheel_radius))*60;
+    MG2_rpm_raw = min(wheel_rpm*final_drive,MG2_max_rpm);
+
+    if socControlEnabled
+        if SOC(i-1) < 56
+            force_charge_state = true;
+        elseif SOC(i-1) > 60
+            force_charge_state = false;
+        end
+    else
+        force_charge_state = false;
+    end
+
+    if P_wheel > 0
+
+        if v(i) < ICE_start_speed && SOC(i-1) > SOC_target && P_wheel < 24
+            mode_num(i)=1;
+
+            ICE_power_raw = 0;
+            MG1_power_raw = 0;
+            MG2_power_raw = min(P_wheel/MG2_eff,MG2_max_power);
+
+            ICE_rpm_raw = 0;
+            MG1_rpm_raw = 0.20*MG2_rpm_raw;
+
+        else
+            if force_charge_state
+                mode_num(i)=3;
+                charge_power = 3;
+            else
+                mode_num(i)=2;
+
+                if v(i) > 70 && P_wheel < 24 && SOC(i-1) < SOC_target
+                    charge_power = 2;
+                else
+                    charge_power = 0;
+                end
+            end
+
+            if v(i) < 65
+                MG2_power_raw = min(0.65*P_wheel/MG2_eff,MG2_max_power);
+                ICE_power_raw = min(0.55*P_wheel + charge_power, ICE_max_power);
+                MG1_power_raw = -min(charge_power + 0.05*ICE_power_raw,MG1_max_power);
+            else
+                MG2_power_raw = min(0.20*P_wheel/MG2_eff,MG2_max_power);
+                ICE_power_raw = min(0.95*P_wheel + charge_power, ICE_max_power);
+                MG1_power_raw = -min(charge_power + 0.10*ICE_power_raw,MG1_max_power);
+            end
+
+            ICE_rpm_raw = ICE_idle_rpm + (ICE_power_raw/ICE_max_power)*(ICE_max_rpm-ICE_idle_rpm);
+            MG1_rpm_raw = 2300 + 0.60*MG2_rpm_raw;
+            MG1_rpm_raw = min(MG1_rpm_raw,MG1_max_rpm);
+        end
+
+    elseif P_wheel < 0
+        mode_num(i)=4;
+
+        ICE_power_raw = 0;
+        MG1_power_raw = 0;
+        MG2_power_raw = max(P_wheel*regen_ratio,MG2_regen_limit);
+
+        regen_power(i) = abs(MG2_power_raw);
+        hydraulic_brake_power(i) = max(0,abs(P_wheel)-regen_power(i));
+
+        ICE_rpm_raw = 0;
+        MG1_rpm_raw = 0.20*MG2_rpm_raw;
+
+    else
+        mode_num(i)=0;
+
+        ICE_power_raw = 0;
+        MG1_power_raw = 0;
+        MG2_power_raw = 0;
+
+        ICE_rpm_raw = 0;
+        MG1_rpm_raw = 0;
+        MG2_rpm_raw = 0;
+    end
+
+    ICE_power_raw = max(0,min(ICE_power_raw,ICE_max_power));
+    MG1_power_raw = max(-MG1_max_power,min(MG1_power_raw,MG1_max_power));
+    MG2_power_raw = max(MG2_regen_limit,min(MG2_power_raw,MG2_max_power));
+
+    if filterEnabled
+        alpha_fast = 0.20;
+        alpha_med = 0.12;
+        alpha_slow = 0.06;
+
+        ICE_power(i) = (1-alpha_med)*ICE_power(i-1)+alpha_med*ICE_power_raw;
+        MG1_power(i) = (1-alpha_med)*MG1_power(i-1)+alpha_med*MG1_power_raw;
+        MG2_power(i) = (1-alpha_fast)*MG2_power(i-1)+alpha_fast*MG2_power_raw;
+
+        ICE_rpm(i) = (1-alpha_slow)*ICE_rpm(i-1)+alpha_slow*ICE_rpm_raw;
+        MG1_rpm(i) = (1-alpha_slow)*MG1_rpm(i-1)+alpha_slow*MG1_rpm_raw;
+        MG2_rpm_vec(i) = (1-alpha_slow)*MG2_rpm_vec(i-1)+alpha_slow*MG2_rpm_raw;
+    else
+        ICE_power(i)=ICE_power_raw;
+        MG1_power(i)=MG1_power_raw;
+        MG2_power(i)=MG2_power_raw;
+
+        ICE_rpm(i)=ICE_rpm_raw;
+        MG1_rpm(i)=MG1_rpm_raw;
+        MG2_rpm_vec(i)=MG2_rpm_raw;
+    end
+
+    battery_power_raw = MG2_power(i)+MG1_power(i);
+
+    if battery_power_raw >= 0
+        battery_power_for_soc = battery_power_raw/eff_discharge;
+    else
+        battery_power_for_soc = battery_power_raw*eff_charge;
+    end
+
+    current_raw = battery_power_for_soc*1000/V_oc;
+    current_raw = max(-battery_current_limit,min(current_raw,battery_current_limit));
+
+    battery_loss_kW = (current_raw^2)*R_internal/1000;
+    battery_power_for_soc = battery_power_for_soc + battery_loss_kW;
+
+    if filterEnabled
+        battery_current(i) = 0.85*battery_current(i-1)+0.15*current_raw;
+        battery_power(i) = 0.85*battery_power(i-1)+0.15*battery_power_raw;
+    else
+        battery_current(i)=current_raw;
+        battery_power(i)=battery_power_raw;
+    end
+
+    delta_E_kWh = battery_power_for_soc*dt/3600;
+    SOC(i) = SOC(i-1) - (delta_E_kWh/battery_capacity_kWh)*100;
+    SOC(i)=max(SOC_min,min(SOC_max,SOC(i)));
+
+    if ICE_power(i) > 0.1
+        fuel_rate_kg_s = (ICE_power(i)*BSFC)/(3600*1000);
+        fuel_rate_Ls = fuel_rate_kg_s/fuel_density;
+        fuel_consumed_L(i)=fuel_consumed_L(i-1)+fuel_rate_Ls*dt;
+    else
+        fuel_consumed_L(i)=fuel_consumed_L(i-1);
+    end
+
+    if distance_vec(i) >= targetDistance
+        final_index = i;
+        break;
+    end
+end
+
+t = t(1:final_index);
+v = v(1:final_index);
+v_target = v_target(1:final_index);
+SOC = SOC(1:final_index);
+ICE_power = ICE_power(1:final_index);
+MG1_power = MG1_power(1:final_index);
+MG2_power = MG2_power(1:final_index);
+battery_power = battery_power(1:final_index);
+battery_current = battery_current(1:final_index);
+ICE_rpm = ICE_rpm(1:final_index);
+MG1_rpm = MG1_rpm(1:final_index);
+MG2_rpm_vec = MG2_rpm_vec(1:final_index);
+regen_power = regen_power(1:final_index);
+hydraulic_brake_power = hydraulic_brake_power(1:final_index);
+mode_num = mode_num(1:final_index);
+distance_vec = distance_vec(1:final_index);
+fuel_consumed_L = fuel_consumed_L(1:final_index);
+
+distance_km = distance_vec(end);
+fuel_total = fuel_consumed_L(end);
+
+if fuel_total>0 && distance_km>0
+    consumption_L_100km = fuel_total/distance_km*100;
+else
+    consumption_L_100km = 0;
+end
+
+delta_SOC = SOC_initial - SOC(end);
+battery_delta_kWh = (delta_SOC/100) * battery_capacity_kWh;
+equivalent_fuel_L = battery_delta_kWh / fuel_energy_kWh_per_L;
+fuel_total_corrected = fuel_total + equivalent_fuel_L;
+
+if fuel_total_corrected < 0
+    fuel_total_corrected = 0;
+end
+
+if distance_km > 0
+    consumption_corrected_L_100km = fuel_total_corrected / distance_km * 100;
+else
+    consumption_corrected_L_100km = 0;
+end
+
+cla(ax1)
+plot(ax1,t,v,'LineWidth',2); hold(ax1,'on');
+plot(ax1,t,v_target,'--','LineWidth',1.5);
+hold(ax1,'off');
+legend(ax1,{'Actual','Target'},'Location','best');
+
+cla(ax2)
+plot(ax2,t,SOC,'LineWidth',2); hold(ax2,'on');
+yline(ax2,SOC_target,'--');
+hold(ax2,'off');
+
+cla(ax3)
+plot(ax3,t,battery_current,'LineWidth',2); hold(ax3,'on');
+yline(ax3,0,'--');
+hold(ax3,'off');
+
+cla(ax4)
+plot(ax4,t,ICE_power,'LineWidth',2);
+
+cla(ax5)
+plot(ax5,t,MG1_power,'LineWidth',2); hold(ax5,'on');
+yline(ax5,0,'--');
+hold(ax5,'off');
+
+cla(ax6)
+plot(ax6,t,MG2_power,'LineWidth',2); hold(ax6,'on');
+yline(ax6,0,'--');
+hold(ax6,'off');
+
+cla(ax7)
+plot(ax7,t,battery_power,'LineWidth',2); hold(ax7,'on');
+yline(ax7,0,'--');
+hold(ax7,'off');
+
+cla(ax8)
+plot(ax8,t,regen_power,'LineWidth',2); hold(ax8,'on');
+plot(ax8,t,hydraulic_brake_power,'LineWidth',2);
+hold(ax8,'off');
+legend(ax8,{'Regenerated','Hydraulic'},'Location','best');
+
+cla(ax9)
+stairs(ax9,t,mode_num,'LineWidth',2);
+yticks(ax9,[0 1 2 3 4]);
+yticklabels(ax9,{'STOP','EV','HYBRID','CHARGE','REGEN'});
+
+cla(ax10)
+plot(ax10,t,ICE_rpm,'LineWidth',2); hold(ax10,'on');
+plot(ax10,t,MG1_rpm,'LineWidth',2);
+plot(ax10,t,MG2_rpm_vec,'LineWidth',2);
+hold(ax10,'off');
+legend(ax10,{'ICE','MG1','MG2'},'Location','best');
+
+cla(ax11)
+plot(ax11,distance_vec,SOC,'LineWidth',2);
+grid(ax11,'on');
+
+resultLabel.Text = sprintf([ ...
+'Target Distance: %.1f km\n' ...
+'Distance: %.2f km\n' ...
+'Fuel Used: %.3f L\n' ...
+'Fuel Cons.: %.2f L/100km\n' ...
+'SOC Corrected: %.2f L/100km\n' ...
+'Initial SOC: %.1f %%\n' ...
+'Final SOC: %.1f %%\n' ...
+'SOC Delta: %.1f %%\n' ...
+'Battery Eq. Fuel: %.3f L\n' ...
+'Regen Energy: %.3f kWh\n' ...
+'Hydraulic Loss: %.3f kWh\n' ...
+'Max Battery Current: %.1f A\n' ...
+'Max ICE RPM: %.0f rpm\n' ...
+'Max MG1 RPM: %.0f rpm\n' ...
+'Max MG2 RPM: %.0f rpm'], ...
+targetDistance,...
+distance_km,...
+fuel_total,...
+consumption_L_100km,...
+consumption_corrected_L_100km,...
+SOC_initial,...
+SOC(end),...
+SOC_initial-SOC(end),...
+equivalent_fuel_L,...
+trapz(t,regen_power)/3600,...
+trapz(t,hydraulic_brake_power)/3600,...
+max(abs(battery_current)),...
+max(ICE_rpm),...
+max(MG1_rpm),...
+max(MG2_rpm_vec));
+
+drawnow;
+runButton.Enable = 'on';
+
+end
+
+end
